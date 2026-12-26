@@ -4,6 +4,9 @@ import type {
   BitrixCRMField,
   BitrixPipeline,
   BitrixStage,
+  BitrixOpenLine,
+  BitrixChannelSettingsResponse,
+  BitrixChannelSettingsUpdate,
 } from '../types/bitrix';
 
 interface GetCRMFieldsParams {
@@ -422,6 +425,39 @@ class BitrixService {
       }
     }
     return null;
+  }
+
+  // Open lines (channels) of the bot's portal
+  async getOpenLines(botId: string): Promise<BitrixOpenLine[]> {
+    const queryParams = new URLSearchParams();
+    queryParams.append('bot_id', botId);
+    const response = await this.request<{ channels?: BitrixOpenLine[] }>(
+      `/api/Bitrix/channels/?${queryParams.toString()}`,
+      { method: 'GET' }
+    );
+    return Array.isArray(response?.channels) ? response.channels : [];
+  }
+
+  // Per-channel switches (AI replies / stage watcher) and watcher settings
+  async getChannelSettings(botId: string): Promise<BitrixChannelSettingsResponse> {
+    const queryParams = new URLSearchParams();
+    queryParams.append('bot_id', botId);
+    return await this.request<BitrixChannelSettingsResponse>(
+      `/api/Bitrix/channel-settings/?${queryParams.toString()}`,
+      { method: 'GET' }
+    );
+  }
+
+  async updateChannelSettings(
+    botId: string,
+    update: BitrixChannelSettingsUpdate
+  ): Promise<BitrixChannelSettingsResponse> {
+    const queryParams = new URLSearchParams();
+    queryParams.append('bot_id', botId);
+    return await this.request<BitrixChannelSettingsResponse>(
+      `/api/Bitrix/channel-settings/?${queryParams.toString()}`,
+      { method: 'PATCH', body: JSON.stringify(update) }
+    );
   }
 
   // Delete Integration
