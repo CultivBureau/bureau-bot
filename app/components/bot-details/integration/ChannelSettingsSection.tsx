@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Loader2, MessagesSquare, RefreshCw, Save } from 'lucide-react';
 import { bitrixService } from '../../../services/bitrix';
+import { SimpleToast } from '../../shared/SimpleToast';
 import type {
   BitrixChannelSetting,
   BitrixChannelSettingsResponse,
@@ -26,6 +27,20 @@ interface ChannelRow {
 
 const parseStageList = (value: string): string[] =>
   Array.from(new Set(value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)));
+
+// Same rules as the backend serializer.
+const STAGE_FIELD_RE = /^UF_CRM_[A-Za-z0-9_]+$/;
+const STAGE_ID_RE = /^[A-Za-z0-9_:-]{1,100}$/;
+
+const validateWatcher = (stages: string[], field: string): string => {
+  if (stages.length === 0) return 'Add at least one stage ID, or use the defaults.';
+  const badStage = stages.find((stage) => !STAGE_ID_RE.test(stage));
+  if (badStage) return `"${badStage}" is not a valid stage ID (letters, digits, _ : - only).`;
+  if (!STAGE_FIELD_RE.test(field)) return 'The stage field must start with UF_CRM_ (for example UF_CRM_1786629789).';
+  return '';
+};
+
+type ToastState = { message: string; variant: 'success' | 'error' } | null;
 
 function Switch({
   checked,
@@ -61,8 +76,9 @@ function Switch({
 
 export function ChannelSettingsSection({ botId }: ChannelSettingsSectionProps) {
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [toast, setToast] = useState<ToastState>(null);
+  const [watcherError, setWatcherError] = useState('');
   const [openLines, setOpenLines] = useState<BitrixOpenLine[]>([]);
   const [linesError, setLinesError] = useState('');
   const [settings, setSettings] = useState<BitrixChannelSettingsResponse | null>(null);
@@ -77,9 +93,11 @@ export function ChannelSettingsSection({ botId }: ChannelSettingsSectionProps) {
     setStageField(data.watcher?.stage_field || '');
   };
 
+  const closeToast = useCallback(() => setToast(null), []);
+
   const load = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setLoadError('');
     setLinesError('');
     try {
       const [linesResult, settingsResult] = await Promise.allSettled([
@@ -100,7 +118,7 @@ export function ChannelSettingsSection({ botId }: ChannelSettingsSectionProps) {
         throw settingsResult.reason;
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load channel settings');
+      setLoadError(err instanceof Error ? err.message : 'Failed to load channel settings');
     } finally {
       setLoading(false);
     }
@@ -146,8 +164,6 @@ export function ChannelSettingsSection({ botId }: ChannelSettingsSectionProps) {
   const handleToggle = async (row: ChannelRow, field: ToggleField, value: boolean) => {
     const key = `${row.line_id}:${field}`;
     setSavingKey(key);
-    setError('');
-    setSuccess('');
     try {
       const data = await bitrixService.updateChannelSettings(botId, {
         channels: [
@@ -161,32 +177,34 @@ export function ChannelSettingsSection({ botId }: ChannelSettingsSectionProps) {
         ],
       });
       applySettings(data);
-      setSuccess(`Saved settings for ${row.name}`);
+      setToast({ message: `Saved settings for ${row.name}`, variant: 'success' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save channel setting');
+      setToast({
+        message: err instanceof Error ? err.message : 'Failed to save channel setting',
+        variant: 'error',
+      });
     } finally {
       setSavingKey(null);
     }
   };
 
+  const parsedStages = useMemo(() => parseStageList(watchStagesText), [watchStagesText]);
+  const watcherHint = validateWatcher(parsedStages, stageField.trim());
+
   const handleSaveWatcher = async () => {
-    const stages = parseStageList(watchStagesText);
+    const stages = parsedStages;
     const field = stageField.trim();
-    if (!field) {
-      setError('Stage field is required');
-      return;
-    }
+    if (validateWatcher(stages, field)) return;
     setSavingWatcher(true);
-    setError('');
-    setSuccess('');
+    setWatcherError('');
     try {
       const data = await bitrixService.updateChannelSettings(botId, {
         watcher: { watch_stages: stages, stage_field: field },
       });
       applySettings(data);
-      setSuccess('Stage watcher settings saved');
+      setToast({ message: 'Stage watcher settings saved', variant: 'success' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save stage watcher settings');
+      setWatcherError(err instanceof Error ? err.message : 'Failed to save stage watcher settings');
     } finally {
       setSavingWatcher(false);
     }
@@ -196,6 +214,7 @@ export function ChannelSettingsSection({ botId }: ChannelSettingsSectionProps) {
     if (!settings) return;
     setWatchStagesText(settings.defaults.watch_stages.join(', '));
     setStageField(settings.defaults.stage_field);
+    setWatcherError('');
   };
 
   return (
@@ -222,19 +241,13 @@ export function ChannelSettingsSection({ botId }: ChannelSettingsSectionProps) {
         </button>
       </div>
 
-      {error && (
-        <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-700 dark:text-red-200">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4" />
-            <span>{error}</span>
-          </div>
-        </div>
-      )}
-      {success && (
-        <div className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50 dark:bg-emerald-900/20 p-3 text-sm text-emerald-700 dark:text-emerald-200">
-          ✓ {success}
-        </div>
-      )}
+      {/* Save results show as a floating toast so the table never moves. */}
+      <SimpleToast
+        isOpen={toast !== null}
+        message={toast?.message || ''}
+        variant={toast?.variant}
+        onClose={closeToast}
+      />
 
       {loading ? (
         <div className="flex items-center justify-center py-10">
@@ -243,6 +256,14 @@ export function ChannelSettingsSection({ botId }: ChannelSettingsSectionProps) {
         </div>
       ) : (
         <div className="space-y-6">
+          {loadError && (
+            <div className="rounded-2xl border border-red-200 bg-red-50 dark:bg-red-900/20 p-3 text-sm text-red-700 dark:text-red-200">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4" />
+                <span>{loadError}</span>
+              </div>
+            </div>
+          )}
           {linesError && (
             <p className="text-xs text-amber-600 dark:text-amber-400">
               Could not load the portal&apos;s open lines: {linesError}
@@ -322,7 +343,10 @@ export function ChannelSettingsSection({ botId }: ChannelSettingsSectionProps) {
                 <input
                   type="text"
                   value={watchStagesText}
-                  onChange={(e) => setWatchStagesText(e.target.value)}
+                  onChange={(e) => {
+                    setWatchStagesText(e.target.value);
+                    setWatcherError('');
+                  }}
                   placeholder="UC_USM2UJ, UC_X9A9YB"
                   className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
                 />
@@ -332,30 +356,44 @@ export function ChannelSettingsSection({ botId }: ChannelSettingsSectionProps) {
                 <input
                   type="text"
                   value={stageField}
-                  onChange={(e) => setStageField(e.target.value)}
+                  onChange={(e) => {
+                    setStageField(e.target.value);
+                    setWatcherError('');
+                  }}
                   placeholder="UF_CRM_..."
                   className="mt-1 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-card-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
                 />
               </label>
             </div>
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={resetWatcherToDefaults}
-                disabled={savingWatcher || !settings}
-                className="rounded-full border border-border px-4 py-2 text-sm font-medium text-card-foreground hover:bg-muted transition-colors disabled:opacity-50"
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              {/* Fixed-height line: hint or save error, next to the form. */}
+              <p
+                role={watcherError ? 'alert' : undefined}
+                className={`min-h-[1.25rem] text-xs ${
+                  watcherError ? 'text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'
+                }`}
               >
-                Use defaults
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveWatcher}
-                disabled={savingWatcher}
-                className="inline-flex items-center gap-2 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
-              >
-                {savingWatcher ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                Save watcher settings
-              </button>
+                {watcherError || watcherHint}
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={resetWatcherToDefaults}
+                  disabled={savingWatcher || !settings}
+                  className="rounded-full border border-border px-4 py-2 text-sm font-medium text-card-foreground hover:bg-muted transition-colors disabled:opacity-50"
+                >
+                  Use defaults
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveWatcher}
+                  disabled={savingWatcher || Boolean(watcherHint)}
+                  className="inline-flex items-center gap-2 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
+                >
+                  {savingWatcher ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                  Save watcher settings
+                </button>
+              </div>
             </div>
           </div>
         </div>
