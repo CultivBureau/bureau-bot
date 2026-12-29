@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { Link as LinkIcon, AlertCircle, Loader2, Plus, Database } from 'lucide-react';
 import { BitrixIntegrationWizard } from './BitrixIntegrationWizard';
 import { BitrixIntegrationCard } from './BitrixIntegrationCard';
+import { ChannelSettingsSection } from './ChannelSettingsSection';
 import { bitrixService } from '../../../services/bitrix';
 import { botService } from '../../../services/bot';
 import { ConfirmationToast } from '../../shared/ConfirmationToast';
@@ -187,6 +188,9 @@ export function IntegrationsContent() {
           </div>
         )}
       </section>
+
+      {/* Per-channel switches (AI replies / stage watcher) */}
+      {integration && <ChannelSettingsSection botId={botId} />}
 
       {/* Wizard Modal */}
       <BitrixIntegrationWizard
